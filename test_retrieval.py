@@ -1,6 +1,8 @@
 # pathlib locates the sample even if pytest runs from another folder
 from pathlib import Path
 
+import pytest
+
 # test the same retrieval functions the streamlit app uses
 from retrieval import chunk_pages, extract_text, retrieve_chunks
 
@@ -56,3 +58,49 @@ def test_empty_inputs():
     assert retrieve_chunks([], "investment") == []
     assert retrieve_chunks([(1, "investment")], "  ") == []
     assert retrieve_chunks([(1, "the ...")], "investment") == []
+
+
+def test_overlap_keeps_source_and_stops_at_page_end():
+    # The next chunk repeats two words and never includes text from another page.
+    first = chunk_pages(["one two three four five six", "", "last page"], 4, 2, "Fund A.pdf")
+    second = chunk_pages(["credit terms"], 4, 2, "Fund B.pdf")
+    assert first == [
+        ("Fund A.pdf", 1, "one two three four"),
+        ("Fund A.pdf", 1, "three four five six"),
+        ("Fund A.pdf", 3, "last page"),
+    ]
+    assert retrieve_chunks(first + second, "credit") == [("Fund B.pdf", 1, "credit terms")]
+
+
+@pytest.mark.parametrize("size, overlap", [(0, 0), (4, 4), (4, -1), (4.5, 2)])
+def test_invalid_chunk_settings(size, overlap):
+    with pytest.raises(ValueError, match="overlap"):
+        chunk_pages(["sample text"], size, overlap)
+
+
+class ExampleEmbeddings:
+    """Provide predictable vectors so ranking tests work without downloading a model."""
+
+    def encode(self, texts, show_progress_bar=False):
+        vectors = []
+        for text in texts:
+            # Treat paraphrases about withdrawing money as the same meaning in this test.
+            if text in ("cash out", "redemption request"):
+                vectors.append([1.0, 0.0])
+            else:
+                vectors.append([0.0, 1.0])
+        return vectors
+
+
+def test_semantic_search_finds_paraphrase():
+    source = ("Policy.pdf", 4, "redemption request")
+    chunks = [("Other.pdf", 1, "deposit limits"), source]
+    assert retrieve_chunks(chunks, "cash out") == []
+    assert retrieve_chunks(chunks, "cash out", "Semantic", ExampleEmbeddings()) == [source]
+
+
+def test_hybrid_search_keeps_keyword_and_meaning_matches():
+    keyword = ("A.pdf", 3, "cash balance")
+    semantic = ("B.pdf", 2, "redemption request")
+    chunks = [keyword, semantic, ("C.pdf", 1, "management fee")]
+    assert retrieve_chunks(chunks, "cash out", "Hybrid", ExampleEmbeddings()) == [semantic, keyword]

@@ -6,4 +6,9 @@ __pycache__/
 .env
 .env.*
 .streamlit/secrets.toml
+secrets.toml
+credentials.json
+*.pem
+*.key
+.cache/
 FinAssist-AI-Simplified.zip
